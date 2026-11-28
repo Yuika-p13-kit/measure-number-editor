@@ -17,7 +17,10 @@
 5. **回転ページでは文字を `rotate: degrees(ページ回転角)` で描く。** pdf-libの回転は反時計回り、`/Rotate` は表示時の時計回りなので、両者が打ち消し合って表示上正立する。
 6. **X座標の固定は「画面上の横位置」を固定する。** 回転0°/180°ではPDFのx、90°/270°では画面の横方向にあたるPDFのyを基準点の値に揃える（`applyXLock(point, lockSource, rotation)`）。
 7. **pdf-lib用のバイト列は、PDF.jsへ渡す前に別コピーを取る。** PDF.jsは渡された `ArrayBuffer` をworkerへ移譲し、元の配列が使えなくなることがあるため。
-8. **フォントはpdf-libの標準14フォント（Times Roman）を使う。** WinAnsiで表せない文字（`①`、全角数字など）は `UnsupportedTextError` で出力を止め、文字化けしたPDFを出さない。
+8. **フォントはpdf-libの標準14フォント（Times Roman）を使う。** 入力はNFKCで正規化して全角英数字を半角にし、それでもWinAnsiで表せない文字（`♪`、漢字など）は配置の時点で断る。出力時にも `UnsupportedTextError` で止め、文字化けしたPDFを出さない。
+9. **番号はタップ（`click`）で置く。** `pointerdown` で置くと、iPadでスクロールやピンチを始めた指でも番号が置かれてしまう。
+10. **X固定の基準点はページごと。** 別のページ（向きの違うページを含む）へは持ち越さない。ページ間の引き継ぎはPhase 3で設計する。
+11. **暗号化PDFは読み込みの時点で断る。** pdf-libは暗号化PDFを復号できず書き出せない。PDF.jsは編集制限だけのPDF（空のユーザーパスワード）を開けてしまうため、読み込み時にpdf-libでも開いて `isEncrypted` を確かめる。
 
 ## 却下した案
 
@@ -30,4 +33,6 @@
 - pdfjs-dist 6.5 では `PageViewport` クラスを値としてimportできない。viewportは `page.getViewport()` で得る。また `PDFDocumentProxy` には `destroy()` がないため、読み込みタスクの `destroy()` を `LoadedPdf.destroy` として持たせた。
 - TypeScript 7.0.2（ネイティブ版 `tsc`）で `tsc -b` とViteのビルドがそのまま通ったため、5系への固定は不要だった。
 - pdf-libはオブジェクトストリームで圧縮して保存するため、出力PDFの検査はバイト列の文字列検索ではなく、PDF.jsやpdf-libで読み直して行う。
+- **暗号化PDF（出版社配布の楽譜に多い編集制限付きPDFを含む）には番号を書き込めない。** pdf-lib 1.17.1の制約で、回避するには復号できるライブラリへの切り替えか、復号処理の自作が必要になる。Phase 2以降で、実際の利用で問題になるか確かめてから判断する。
+- pdf-libのエラークラスはES5向けにトランスパイルされているため `instanceof` で判定できない。判定には `isEncrypted` のようなプロパティを使う。
 - Node上のテストでは、`pdfjs-dist` をlegacy buildへ別名解決して同じモジュールを使う（`vite.config.ts`）。

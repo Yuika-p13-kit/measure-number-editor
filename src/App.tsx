@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { PageViewport } from 'pdfjs-dist';
 import { applyXLock, clientToPdf, pdfToElement } from './pdf/coordinateTransform.ts';
-import { exportPdf } from './pdf/exportPdf.ts';
+import { exportPdf, UnsupportedTextError } from './pdf/exportPdf.ts';
 import { loadPdfFile, type LoadedPdf } from './pdf/pdfDocument.ts';
 import { renderPage } from './pdf/renderPage.ts';
+import { canEncodeText, normalizeNumberText } from './pdf/textSupport.ts';
 import { DEFAULT_TEXT_STYLE, type NumberPlacement, type PdfPoint } from './pdf/types.ts';
 import './App.css';
 
@@ -29,7 +30,7 @@ export default function App() {
   const [placements, setPlacements] = useState<NumberPlacement[]>([]);
   const [numberText, setNumberText] = useState('1');
   const [xLocked, setXLocked] = useState(false);
-  const [lockSource, setLockSource] = useState<PdfPoint | null>(null);
+  const [lockAnchor, setLockAnchor] = useState<{ pageIndex: number; point: PdfPoint } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shareFile, setShareFile] = useState<File | null>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -75,34 +76,51 @@ export default function App() {
       setDoc(loaded);
       setPageIndex(0);
       setPlacements([]);
-      setLockSource(null);
+      setLockAnchor(null);
       setNumberText('1');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
   }
 
-  function onSurfacePointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (!viewport || !surfaceRef.current || !numberText) return;
+  // pointerdown ではなく click で置く。タッチのスクロール・ピンチは pointercancel になり click が来ないため。
+  function onSurfaceClick(e: MouseEvent<HTMLDivElement>) {
+    if (!viewport || !surfaceRef.current) return;
+    const text = normalizeNumberText(numberText);
+    if (!text) return;
+    // 書き出せない文字はここで止める（Phase 1には削除機能がなく、出力時に気づいても直せないため）
+    if (!canEncodeText(text, DEFAULT_TEXT_STYLE.font)) {
+      setError(new UnsupportedTextError(text, DEFAULT_TEXT_STYLE.font).message);
+      return;
+    }
+    setError(null);
     const raw = clientToPdf(e.clientX, e.clientY, surfaceRef.current.getBoundingClientRect(), viewport);
     const point = xLocked ? applyXLock(raw, lockSource, viewport.rotation) : raw;
-    if (xLocked && !lockSource) setLockSource(point);
+    if (xLocked && !lockSource) setLockAnchor({ pageIndex, point });
     setPlacements((prev) => [
       ...prev,
-      { id: nextPlacementId(), pageIndex, text: numberText, x: point.x, y: point.y, ...DEFAULT_TEXT_STYLE },
+      { id: nextPlacementId(), pageIndex, text, x: point.x, y: point.y, ...DEFAULT_TEXT_STYLE },
     ]);
-    setNumberText(nextNumberText(numberText));
+    setNumberText(nextNumberText(text));
   }
 
   function onXLockChange(checked: boolean) {
     setXLocked(checked);
-    if (!checked) {
-      setLockSource(null);
-      return;
-    }
-    const last = [...placements].reverse().find((p) => p.pageIndex === pageIndex);
-    setLockSource(last ? { x: last.x, y: last.y } : null);
+    setLockAnchor(null);
   }
+
+  /**
+   * 現在ページのX固定の基準点。そのページで決めた基準点があればそれを、なければ
+   * そのページの最後の配置を使う。どちらもなければ次の配置が基準点になる。
+   * ページ間の引き継ぎはPhase 3で扱うため、別ページの基準点は使わない。
+   */
+  function currentLockSource(): PdfPoint | null {
+    if (!xLocked) return null;
+    if (lockAnchor?.pageIndex === pageIndex) return lockAnchor.point;
+    const last = placements.findLast((p) => p.pageIndex === pageIndex);
+    return last ? { x: last.x, y: last.y } : null;
+  }
+  const lockSource = currentLockSource();
 
   async function onExport() {
     if (!doc) return;
@@ -177,7 +195,7 @@ export default function App() {
             data-testid="page-surface"
             data-rendered={viewport ? 'true' : 'false'}
             data-scale={viewport ? String(scale) : undefined}
-            onPointerDown={onSurfacePointerDown}
+            onClick={onSurfaceClick}
           >
             <div ref={canvasHostRef} />
             {viewport && surfaceSize &&

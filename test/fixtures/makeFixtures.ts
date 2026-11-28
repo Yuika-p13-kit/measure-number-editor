@@ -1,4 +1,4 @@
-import { PDFDocument, PDFHexString, degrees, rgb } from 'pdf-lib';
+import { PDFDocument, PDFHexString, PDFName, degrees, rgb } from 'pdf-lib';
 
 export type FixturePageSpec = {
   mediaBox: [number, number, number, number];
@@ -58,5 +58,51 @@ export async function makePasswordProtectedPdf(): Promise<Uint8Array> {
   });
   ctx.trailerInfo.Encrypt = ctx.register(encrypt);
   ctx.trailerInfo.ID = ctx.obj([filled('33'), filled('33')]);
+  return doc.save({ useObjectStreams: false });
+}
+
+const PASSWORD_PAD = [
+  0x28, 0xbf, 0x4e, 0x5e, 0x4e, 0x75, 0x8a, 0x41, 0x64, 0x00, 0x4e, 0x56, 0xff, 0xfa, 0x01, 0x08,
+  0x2e, 0x2e, 0x00, 0xb6, 0xd0, 0x68, 0x3e, 0x80, 0x2f, 0x0c, 0xa9, 0xfe, 0x64, 0x53, 0x69, 0x7a,
+];
+
+function rc4(key: Uint8Array, data: Uint8Array): Uint8Array {
+  const s = Array.from({ length: 256 }, (_, i) => i);
+  for (let i = 0, j = 0; i < 256; i++) {
+    j = (j + s[i] + key[i % key.length]) & 0xff;
+    [s[i], s[j]] = [s[j], s[i]];
+  }
+  const out = new Uint8Array(data.length);
+  for (let k = 0, i = 0, j = 0; k < data.length; k++) {
+    i = (i + 1) & 0xff;
+    j = (j + s[i]) & 0xff;
+    [s[i], s[j]] = [s[j], s[i]];
+    out[k] = data[k] ^ s[(s[i] + s[j]) & 0xff];
+  }
+  return out;
+}
+
+const toHex = (bytes: Uint8Array | number[]) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+/**
+ * 空のユーザーパスワードで開ける（＝オーナーパスワードだけの編集制限付き）暗号化PDFを作る。
+ * 標準セキュリティハンドラ R2/40bit の U 値を正しく計算する。中身は空ページのみ。
+ */
+export async function makeOwnerPasswordOnlyPdf(): Promise<Uint8Array> {
+  const { createHash } = await import('node:crypto');
+  const doc = await PDFDocument.create({ updateMetadata: false });
+  doc.addPage([200, 200]);
+  const ctx = doc.context;
+  const owner = new Uint8Array(32).fill(0x11);
+  const id = new Uint8Array(16).fill(0x33);
+  const p = -44;
+  const pBytes = new Uint8Array(new Int32Array([p]).buffer); // リトルエンディアン
+  const key = createHash('md5').update(Uint8Array.from(PASSWORD_PAD)).update(owner).update(pBytes).update(id).digest().subarray(0, 5);
+  const user = rc4(key, Uint8Array.from(PASSWORD_PAD));
+  const encrypt = ctx.obj({ Filter: 'Standard', V: 1, R: 2, Length: 40, P: p });
+  encrypt.set(PDFName.of('O'), PDFHexString.of(toHex(owner)));
+  encrypt.set(PDFName.of('U'), PDFHexString.of(toHex(user)));
+  ctx.trailerInfo.Encrypt = ctx.register(encrypt);
+  ctx.trailerInfo.ID = ctx.obj([PDFHexString.of(toHex(id)), PDFHexString.of(toHex(id))]);
   return doc.save({ useObjectStreams: false });
 }

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
-import { makeFixturePdf, MIXED_PAGES } from './makeFixtures.ts';
+import { makeFixturePdf, makeOwnerPasswordOnlyPdf, MIXED_PAGES } from './makeFixtures.ts';
 import { loadWithPdfjs } from '../pdfjsNode.ts';
 
 test('MIXED_PAGES は指定どおりのボックスと回転を持つ', async () => {
@@ -21,4 +21,12 @@ test('PDF.js(Node)で読める', async () => {
   expect([vp.width, vp.height]).toEqual([842, 595]);
   const vp4 = (await pdf.getPage(4)).getViewport({ scale: 1 });
   expect([vp4.width, vp4.height]).toEqual([696, 540]);
+});
+
+test('makeOwnerPasswordOnlyPdf はPDF.jsでは開けるが、pdf-libは暗号化を理由に拒否する', async () => {
+  const bytes = await makeOwnerPasswordOnlyPdf();
+  const pdf = await loadWithPdfjs(bytes);
+  expect(pdf.numPages).toBe(1);
+  await expect(PDFDocument.load(bytes)).rejects.toThrow(/is encrypted/);
+  expect((await PDFDocument.load(bytes, { ignoreEncryption: true })).isEncrypted).toBe(true);
 });

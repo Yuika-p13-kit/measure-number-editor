@@ -132,12 +132,27 @@ test('PDFでないファイルを選ぶと「PDFを読み込めませんでし�
   await expect(page.getByRole('alert')).toHaveText('PDFを読み込めませんでした');
 });
 
-test('番号に「①」を入れて出力するとエラー表示になる', async ({ page }) => {
+test('書き出せない文字（♪）は配置しようとした時点でエラーになり、置かれない', async ({ page }) => {
   await openMixed(page);
-  await page.getByLabel('番号').fill('①');
+  await page.getByLabel('番号').fill('♪');
   await page.getByTestId('page-surface').click({ position: { x: 100, y: 100 } });
-  await page.getByRole('button', { name: 'PDFを出力' }).click();
-  await expect(page.getByRole('alert')).toHaveText('「①」は TimesRoman で出力できない文字を含みます');
+  await expect(page.getByRole('alert')).toHaveText('「♪」は TimesRoman で出力できない文字を含みます');
+  await expect(page.getByTestId('placement')).toHaveCount(0);
+  // 直したら置けて、エラーも消える
+  await page.getByLabel('番号').fill('5');
+  await page.getByTestId('page-surface').click({ position: { x: 100, y: 100 } });
+  await expect(page.getByTestId('placement')).toHaveCount(1);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('全角数字は半角にして置かれ、そのまま出力できる', async ({ page }) => {
+  await openMixed(page);
+  await page.getByLabel('番号').fill('１２');
+  await page.getByTestId('page-surface').click({ position: { x: 100, y: 100 } });
+  await expect(page.getByTestId('placement')).toHaveText('12');
+  await expect(page.getByLabel('番号')).toHaveValue('13');
+  const items = await exportAndReadText(page, 1);
+  expect(items.map((i) => i.str)).toEqual(['12']);
 });
 
 test('操作中、localhost以外へのリクエストが1件もない', async ({ page }) => {
@@ -150,4 +165,50 @@ test('操作中、localhost以外へのリクエストが1件もない', async (
   await page.getByTestId('page-surface').click({ position: { x: 100, y: 100 } });
   await exportAndReadText(page, 1);
   expect(external).toEqual([]);
+});
+
+test.describe('タッチ操作', () => {
+  test.use({ hasTouch: true });
+
+  test('タップすると番号が置かれる', async ({ page }) => {
+    await openMixed(page);
+    const box = await surfaceBox(page);
+    await page.touchscreen.tap(box.x + 120, box.y + 160);
+    const [pos] = await placementOffsets(page);
+    expect(Math.abs(pos.left - 120)).toBeLessThanOrEqual(1);
+    expect(Math.abs(pos.top - 160)).toBeLessThanOrEqual(1);
+  });
+
+  test('スクロールやピンチで中断されたタッチ（pointercancel）では番号が置かれない', async ({ page }) => {
+    await openMixed(page);
+    const surface = page.getByTestId('page-surface');
+    const box = await surfaceBox(page);
+    const init = { pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0, clientX: box.x + 50, clientY: box.y + 50 };
+    await surface.dispatchEvent('pointerdown', init);
+    await surface.dispatchEvent('pointermove', { ...init, clientY: box.y + 150 });
+    await surface.dispatchEvent('pointercancel', init);
+    await expect(page.getByTestId('placement')).toHaveCount(0);
+    await expect(page.getByLabel('番号')).toHaveValue('1');
+  });
+});
+
+test('X固定の基準点は別のページへ持ち越さない（回転ページでもタップ位置に置かれる）', async ({ page }) => {
+  await openMixed(page);
+  const surface = page.getByTestId('page-surface');
+  await surface.click({ position: { x: 60, y: 100 } });
+  await page.getByLabel('X座標を固定').check();
+  for (let i = 0; i < 2; i++) await page.getByRole('button', { name: '次のページ' }).click();
+  await expect(page.getByText('3 / 4 ページ')).toBeVisible();
+  await expect(surface).toHaveAttribute('data-rendered', 'true');
+  await surface.click({ position: { x: 60, y: 200 } });
+  await surface.click({ position: { x: 75, y: 400 } });
+  const [first, second] = await placementOffsets(page);
+  expect(Math.abs(first.left - 60)).toBeLessThanOrEqual(1);
+  expect(Math.abs(second.left - 60)).toBeLessThanOrEqual(1);
+  // 1ページ目へ戻ると、そのページの最後の配置が基準点になる
+  for (let i = 0; i < 2; i++) await page.getByRole('button', { name: '前のページ' }).click();
+  await expect(surface).toHaveAttribute('data-rendered', 'true');
+  await surface.click({ position: { x: 90, y: 300 } });
+  const offsets = await placementOffsets(page);
+  expect(Math.abs(offsets[1].left - 60)).toBeLessThanOrEqual(1);
 });
