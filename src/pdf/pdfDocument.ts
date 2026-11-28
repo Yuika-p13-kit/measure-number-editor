@@ -15,6 +15,8 @@ export type LoadedPdf = {
   /** pdf-libでの出力用に、PDF.jsへ渡す前に取った独立コピー。 */
   exportBytes: Uint8Array;
   fileName: string;
+  /** PDF.js側の資源（worker上のdocument）を解放する。 */
+  destroy: () => Promise<void>;
 };
 
 /** PDF.jsのworkerをバンドル内のファイルから読むよう設定する（ブラウザ専用）。 */
@@ -24,12 +26,14 @@ export function configurePdfjsWorker(): void {
 
 export async function loadPdfBytes(bytes: Uint8Array, fileName: string): Promise<LoadedPdf> {
   const exportBytes = bytes.slice();
-  const task = getDocument({ data: bytes.slice(), verbosity: 0 });
+  let task: ReturnType<typeof getDocument> | undefined;
   try {
+    task = getDocument({ data: bytes.slice(), verbosity: 0 });
     const pdfjs = await task.promise;
-    return { pdfjs, exportBytes, fileName };
+    const loadingTask = task;
+    return { pdfjs, exportBytes, fileName, destroy: () => loadingTask.destroy() };
   } catch (error) {
-    void task.destroy();
+    void task?.destroy();
     throw new PdfLoadError(error);
   }
 }

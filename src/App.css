@@ -1,0 +1,26 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, 'Hiragino Sans', sans-serif;
+}
+body { margin: 0; background: #e9e9ec; }
+.toolbar {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 8px 12px; background: #fff; border-bottom: 1px solid #ccc;
+}
+.toolbar button, .toolbar select, .toolbar input { font-size: 16px; min-height: 36px; }
+.error { margin: 8px 12px; color: #b00020; }
+.viewer { padding: 16px; overflow: auto; }
+.page-surface {
+  position: relative; display: inline-block; background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); touch-action: manipulation; cursor: crosshair;
+}
+.page-surface canvas { display: block; }
+/* 基準点（左端・ベースライン）に幅0の要素を置き、文字はその上に載せる */
+.placement { position: absolute; width: 0; height: 0; pointer-events: none; }
+.placement span {
+  position: absolute; left: 0; bottom: 0; line-height: 1;
+  font-family: 'Times New Roman', Times, serif; color: #000; white-space: nowrap;
+  transform: translateY(0.22em); /* 行ボックス下端からベースラインまでのおおよその差 */
+}
+.guide { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed #1e6fd9; pointer-events: none; }

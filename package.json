@@ -9,7 +9,8 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "e2e": "playwright test",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "fixtures": "node scripts/writeFixtures.ts"
   },
   "dependencies": {
     "pdf-lib": "1.17.1",
