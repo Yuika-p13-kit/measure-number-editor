@@ -1,4 +1,4 @@
-import { PDFDocument, degrees, rgb } from 'pdf-lib';
+import { PDFDocument, PDFHexString, degrees, rgb } from 'pdf-lib';
 
 export type FixturePageSpec = {
   mediaBox: [number, number, number, number];
@@ -37,3 +37,26 @@ export const MIXED_PAGES: FixturePageSpec[] = [
   { mediaBox: [0, 0, 595, 842], rotate: 90 },
   { mediaBox: [0, 0, 612, 792], cropBox: [36, 48, 576, 744], rotate: 270 },
 ];
+
+/**
+ * 空パスワードでは開けない（ユーザーパスワード付き）PDFを作る。
+ * 中身の暗号化は行わず、/Encrypt 辞書の検証値をわざと不一致にしてある。
+ */
+export async function makePasswordProtectedPdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  doc.addPage([200, 200]);
+  const ctx = doc.context;
+  const filled = (byte: string) => PDFHexString.of(byte.repeat(32));
+  const encrypt = ctx.obj({
+    Filter: 'Standard',
+    V: 1,
+    R: 2,
+    Length: 40,
+    P: -44,
+    O: filled('11'),
+    U: filled('22'),
+  });
+  ctx.trailerInfo.Encrypt = ctx.register(encrypt);
+  ctx.trailerInfo.ID = ctx.obj([filled('33'), filled('33')]);
+  return doc.save({ useObjectStreams: false });
+}
