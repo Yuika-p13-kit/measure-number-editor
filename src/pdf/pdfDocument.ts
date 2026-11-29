@@ -1,6 +1,7 @@
 import { PDFDocument } from 'pdf-lib';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+// workerもlegacy build（本体と同じ版）を使う。vite.config.ts の alias を参照。
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
 /** PDFとして読み込めなかった（壊れている・PDFでない・パスワード付きなど）。 */
 export class PdfLoadError extends Error {
