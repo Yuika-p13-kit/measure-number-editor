@@ -21,6 +21,8 @@
 9. **番号はタップ（`click`）で置く。** `pointerdown` で置くと、iPadでスクロールやピンチを始めた指でも番号が置かれてしまう。
 10. **X固定の基準点はページごと。** 別のページ（向きの違うページを含む）へは持ち越さない。ページ間の引き継ぎはPhase 3で設計する。
 11. **暗号化PDFは読み込みの時点で断る。** pdf-libは暗号化PDFを復号できず書き出せない。PDF.jsは編集制限だけのPDF（空のユーザーパスワード）を開けてしまうため、読み込み時にpdf-libでも開いて `isEncrypted` を確かめる。
+12. **PDF.jsはブラウザでもlegacy buildを使う。** 通常版は `Map.prototype.getOrInsertComputed` などの最新APIをpolyfillなしで呼ぶ。iPad実機（Safari）では読み込みとタップ配置はできたのに、ページ本体が描画されなかった。legacy buildはこれらをpolyfillで補う。代わりに、workerが約5%大きくなる。
+13. **PDF.jsの実行時資源（wasm・標準フォント・CMap・ICC）をアプリと一緒に配り、その場所を `getDocument` に渡す。** PDF.js 6 は CCITT / JBIG2 / JPEG2000 の画像を wasm でデコードする。スキャン譜（IMSLPなど）はほぼこの形式で、`wasmUrl` がないと画像が読めず、ページが白紙になる。エラーも出ない。資源は `build/pdfjsAssets.ts` で `pdfjs/<種類>/` に置く。PDF.jsはファイル名を決め打ちで読むので、名前にハッシュを付けない。PDF.jsの警告を隠していた `verbosity: 0` もやめ、こうした問題がコンソールに出るようにした。
 
 ## 却下した案
 

@@ -1,6 +1,7 @@
 import { PDFDocument } from 'pdf-lib';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+// workerもlegacy build（本体と同じ版）を使う。vite.config.ts の alias を参照。
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
 /** PDFとして読み込めなかった（壊れている・PDFでない・パスワード付きなど）。 */
 export class PdfLoadError extends Error {
@@ -39,6 +40,31 @@ export type LoadedPdf = {
   destroy: () => Promise<void>;
 };
 
+type PdfjsAssetOptions = {
+  wasmUrl?: string;
+  standardFontDataUrl?: string;
+  cMapUrl?: string;
+  cMapPacked?: boolean;
+  iccUrl?: string;
+};
+
+let assetOptions: PdfjsAssetOptions = {};
+
+/**
+ * PDF.jsが実行時に読む資源（wasm・標準フォント・CMap・ICC）の置き場所を設定する。
+ * `base` の下に wasm/ standard_fonts/ cmaps/ iccs/ がある前提（build/pdfjsAssets.ts が配る）。
+ * これがないと、スキャン譜に多い CCITT / JBIG2 / JPEG2000 画像がデコードされず、ページが白紙になる。
+ */
+export function configurePdfjsAssets(base: string): void {
+  assetOptions = {
+    wasmUrl: `${base}wasm/`,
+    standardFontDataUrl: `${base}standard_fonts/`,
+    cMapUrl: `${base}cmaps/`,
+    cMapPacked: true,
+    iccUrl: `${base}iccs/`,
+  };
+}
+
 /** PDF.jsのworkerをバンドル内のファイルから読むよう設定する（ブラウザ専用）。 */
 export function configurePdfjsWorker(): void {
   GlobalWorkerOptions.workerSrc = workerUrl;
@@ -49,7 +75,7 @@ export async function loadPdfBytes(bytes: Uint8Array, fileName: string): Promise
   await assertWritable(exportBytes);
   let task: ReturnType<typeof getDocument> | undefined;
   try {
-    task = getDocument({ data: bytes.slice(), verbosity: 0 });
+    task = getDocument({ data: bytes.slice(), ...assetOptions });
     const pdfjs = await task.promise;
     const loadingTask = task;
     return { pdfjs, exportBytes, fileName, destroy: () => loadingTask.destroy() };

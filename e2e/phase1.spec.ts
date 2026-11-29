@@ -212,3 +212,42 @@ test('X固定の基準点は別のページへ持ち越さない（回転ペー�
   const offsets = await placementOffsets(page);
   expect(Math.abs(offsets[1].left - 60)).toBeLessThanOrEqual(1);
 });
+
+/** canvasの中で暗い画素（fixtureの枠線など）の数を数える。0なら楽譜が描けていない。 */
+async function canvasDarkPixels(page: Page) {
+  return page.evaluate(() => {
+    const c = document.querySelector('[data-testid=page-surface] canvas') as HTMLCanvasElement | null;
+    if (!c || c.width === 0) return 0;
+    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    let dark = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0 && d[i] < 200) dark++;
+    return dark;
+  });
+}
+
+test('ページ本体がcanvasに描画される', async ({ page }) => {
+  await openMixed(page);
+  await expect.poll(() => canvasDarkPixels(page)).toBeGreaterThan(0);
+});
+
+test('最新の組み込みAPIがない少し古いSafari相当でも、ページ本体が描画される', async ({ page }) => {
+  // iPadOSのSafariは更新が遅れがちなので、PDF.js通常版が前提とする新しいAPIを消して確認する
+  await page.addInitScript(() => {
+    const drop = (o: object, k: string) => { try { delete (o as Record<string, unknown>)[k]; } catch { /* 読み取り専用なら無視 */ } };
+    for (const C of [Map, WeakMap]) { drop(C.prototype, 'getOrInsertComputed'); drop(C.prototype, 'getOrInsert'); }
+    drop(Math, 'sumPrecise');
+    drop(Promise, 'try');
+    drop(Uint8Array.prototype, 'toHex');
+    drop(Uint8Array.prototype, 'toBase64');
+    drop(Uint8Array, 'fromBase64');
+  });
+  await openMixed(page);
+  await expect.poll(() => canvasDarkPixels(page)).toBeGreaterThan(0);
+});
+
+test('CCITT圧縮の画像だけでできたスキャン譜でも、ページ本体が描画される', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('PDFを選択').setInputFiles(new URL('./fixtures/scan-ccitt.pdf', import.meta.url).pathname);
+  await expect(page.getByTestId('page-surface')).toHaveAttribute('data-rendered', 'true');
+  await expect.poll(() => canvasDarkPixels(page)).toBeGreaterThan(0);
+});

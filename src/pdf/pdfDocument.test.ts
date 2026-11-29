@@ -1,6 +1,6 @@
 import { beforeAll, expect, test } from 'vitest';
 import '../../test/pdfjsNode.ts'; // Node用のworker設定
-import { makeFixturePdf, makeOwnerPasswordOnlyPdf, makePasswordProtectedPdf, MIXED_PAGES } from '../../test/fixtures/makeFixtures.ts';
+import { makeCcittScanPdf, makeFixturePdf, makeOwnerPasswordOnlyPdf, makePasswordProtectedPdf, MIXED_PAGES } from '../../test/fixtures/makeFixtures.ts';
 import { exportPdf } from './exportPdf.ts';
 import { EncryptedPdfError, loadPdfBytes, PdfLoadError } from './pdfDocument.ts';
 
@@ -36,4 +36,20 @@ test('編集制限付き（暗号化）PDFは EncryptedPdfError（書き込め�
   expect(err).toBeInstanceOf(EncryptedPdfError);
   expect(err).toBeInstanceOf(PdfLoadError);
   expect((err as Error).message).toBe('このPDFは暗号化（編集制限付き）されているため、番号を書き込めません');
+});
+
+test('CCITT圧縮の画像（スキャン譜）をデコードできる', async () => {
+  // PDF.js 6 は CCITT / JBIG2 / JPEG2000 を wasm でデコードする。wasmUrl を渡さないと画像が null になり、ページが白紙になる。
+  const loaded = await loadPdfBytes(await makeCcittScanPdf(), 'scan.pdf');
+  const page = await loaded.pdfjs.getPage(1);
+  const ops = await page.getOperatorList();
+  const { OPS } = await import('pdfjs-dist');
+  const at = ops.fnArray.indexOf(OPS.paintImageXObject);
+  expect(at).toBeGreaterThanOrEqual(0);
+  const image = await new Promise<{ width: number; height: number } | null>((resolve) =>
+    page.objs.get(ops.argsArray[at][0] as string, resolve),
+  );
+  expect(image).not.toBeNull();
+  expect(image).toMatchObject({ width: 64, height: 64 });
+  await loaded.destroy();
 });
