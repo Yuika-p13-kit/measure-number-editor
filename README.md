@@ -5,7 +5,18 @@ PDFの読み込み・編集・出力はブラウザ内で完結し、楽譜デ�
 
 ## 開発状況
 
-現在はPhase 1（PDF.jsによる表示、pdf-libによる文字書き込み、座標変換の技術検証）の準備段階です。
+Phase 1（PDF.jsによる表示、pdf-libによる文字書き込み、座標変換の技術検証）の自動テストまで完了しています。iPad Safari・forScoreでの実機確認が残っています。結果は [`docs/phase-1-verification.md`](docs/phase-1-verification.md) にまとめています。
+
+## 開発コマンド
+
+```bash
+npm install
+npm run dev        # 開発サーバー（iPadから見るときは npm run dev -- --host）
+npm test           # 単体テスト（Vitest）
+npm run e2e        # E2Eテスト（Playwright、初回は npx playwright install chromium webkit）
+npm run build      # 型チェックと本番ビルド
+npm run fixtures   # E2E用の合成PDFを作り直す
+```
 
 ## 技術構成
 

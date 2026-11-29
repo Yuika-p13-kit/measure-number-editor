@@ -1,0 +1,70 @@
+import { PDFDocument } from 'pdf-lib';
+import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+
+/** PDFとして読み込めなかった（壊れている・PDFでない・パスワード付きなど）。 */
+export class PdfLoadError extends Error {
+  constructor(cause: unknown, message = 'PDFを読み込めませんでした') {
+    super(message, { cause });
+    this.name = 'PdfLoadError';
+  }
+}
+
+/** 暗号化されたPDF。PDF.jsで表示できても、pdf-libは暗号化PDFを書き出せない。 */
+export class EncryptedPdfError extends PdfLoadError {
+  constructor() {
+    super(undefined, 'このPDFは暗号化（編集制限付き）されているため、番号を書き込めません');
+    this.name = 'EncryptedPdfError';
+  }
+}
+
+/** 出力に使うpdf-libで読めるか、暗号化されていないかを先に確かめる（作業後に出力できない事態を防ぐ）。 */
+async function assertWritable(bytes: Uint8Array): Promise<void> {
+  let doc: PDFDocument;
+  try {
+    doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+  } catch (error) {
+    throw new PdfLoadError(error);
+  }
+  if (doc.isEncrypted) throw new EncryptedPdfError();
+}
+
+export type LoadedPdf = {
+  /** 表示用のPDF.js document。 */
+  pdfjs: PDFDocumentProxy;
+  /** pdf-libでの出力用に、PDF.jsへ渡す前に取った独立コピー。 */
+  exportBytes: Uint8Array;
+  fileName: string;
+  /** PDF.js側の資源（worker上のdocument）を解放する。 */
+  destroy: () => Promise<void>;
+};
+
+/** PDF.jsのworkerをバンドル内のファイルから読むよう設定する（ブラウザ専用）。 */
+export function configurePdfjsWorker(): void {
+  GlobalWorkerOptions.workerSrc = workerUrl;
+}
+
+export async function loadPdfBytes(bytes: Uint8Array, fileName: string): Promise<LoadedPdf> {
+  const exportBytes = bytes.slice();
+  await assertWritable(exportBytes);
+  let task: ReturnType<typeof getDocument> | undefined;
+  try {
+    task = getDocument({ data: bytes.slice(), verbosity: 0 });
+    const pdfjs = await task.promise;
+    const loadingTask = task;
+    return { pdfjs, exportBytes, fileName, destroy: () => loadingTask.destroy() };
+  } catch (error) {
+    void task?.destroy();
+    throw new PdfLoadError(error);
+  }
+}
+
+export async function loadPdfFile(file: File): Promise<LoadedPdf> {
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await file.arrayBuffer());
+  } catch (error) {
+    throw new PdfLoadError(error);
+  }
+  return loadPdfBytes(bytes, file.name);
+}

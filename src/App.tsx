@@ -1,0 +1,227 @@
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import type { PageViewport } from 'pdfjs-dist';
+import { applyXLock, clientToPdf, pdfToElement } from './pdf/coordinateTransform.ts';
+import { exportPdf, UnsupportedTextError } from './pdf/exportPdf.ts';
+import { loadPdfFile, type LoadedPdf } from './pdf/pdfDocument.ts';
+import { renderPage } from './pdf/renderPage.ts';
+import { canEncodeText, normalizeNumberText } from './pdf/textSupport.ts';
+import { DEFAULT_TEXT_STYLE, type NumberPlacement, type PdfPoint } from './pdf/types.ts';
+import './App.css';
+
+const SCALES = [0.5, 1, 1.5, 2.5];
+
+let placementSeq = 0;
+/** iPadのLAN接続（非secure context）では crypto.randomUUID が無いため連番で採番する。 */
+const nextPlacementId = () => `n${++placementSeq}`;
+
+function nextNumberText(text: string): string {
+  return /^\d+$/.test(text) ? String(Number(text) + 1) : text;
+}
+
+function outputFileName(name: string): string {
+  return `${name.replace(/\.pdf$/i, '')}-numbered.pdf`;
+}
+
+export default function App() {
+  const [doc, setDoc] = useState<LoadedPdf | null>(null);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [scale, setScale] = useState(1);
+  const [viewport, setViewport] = useState<PageViewport | null>(null);
+  const [placements, setPlacements] = useState<NumberPlacement[]>([]);
+  const [numberText, setNumberText] = useState('1');
+  const [xLocked, setXLocked] = useState(false);
+  const [lockAnchor, setLockAnchor] = useState<{ pageIndex: number; point: PdfPoint } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [shareFile, setShareFile] = useState<File | null>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const canvasHostRef = useRef<HTMLDivElement>(null);
+
+  // 現在ページだけを描画する。ページ・拡大率が変わるたびに前の描画を中止し、canvasを作り直す。
+  useEffect(() => {
+    const host = canvasHostRef.current;
+    if (!doc || !host) return;
+    let disposed = false;
+    let cancel: (() => void) | null = null;
+    const canvas = document.createElement('canvas');
+    host.replaceChildren(canvas);
+    setViewport(null);
+    renderPage(doc.pdfjs, pageIndex, scale, canvas)
+      .then((rendered) => {
+        cancel = rendered.cancel;
+        if (disposed) {
+          rendered.cancel();
+          return;
+        }
+        setViewport(rendered.viewport);
+        return rendered.done;
+      })
+      .catch((e: unknown) => {
+        if (!disposed) setError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      disposed = true;
+      cancel?.();
+      canvas.width = 0;
+      canvas.height = 0;
+    };
+  }, [doc, pageIndex, scale]);
+
+  async function onFileChange(file: File | undefined) {
+    if (!file) return;
+    setError(null);
+    setShareFile(null);
+    try {
+      const loaded = await loadPdfFile(file);
+      void doc?.destroy();
+      setDoc(loaded);
+      setPageIndex(0);
+      setPlacements([]);
+      setLockAnchor(null);
+      setNumberText('1');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  // pointerdown ではなく click で置く。タッチのスクロール・ピンチは pointercancel になり click が来ないため。
+  function onSurfaceClick(e: MouseEvent<HTMLDivElement>) {
+    if (!viewport || !surfaceRef.current) return;
+    const text = normalizeNumberText(numberText);
+    if (!text) return;
+    // 書き出せない文字はここで止める（Phase 1には削除機能がなく、出力時に気づいても直せないため）
+    if (!canEncodeText(text, DEFAULT_TEXT_STYLE.font)) {
+      setError(new UnsupportedTextError(text, DEFAULT_TEXT_STYLE.font).message);
+      return;
+    }
+    setError(null);
+    const raw = clientToPdf(e.clientX, e.clientY, surfaceRef.current.getBoundingClientRect(), viewport);
+    const point = xLocked ? applyXLock(raw, lockSource, viewport.rotation) : raw;
+    if (xLocked && !lockSource) setLockAnchor({ pageIndex, point });
+    setPlacements((prev) => [
+      ...prev,
+      { id: nextPlacementId(), pageIndex, text, x: point.x, y: point.y, ...DEFAULT_TEXT_STYLE },
+    ]);
+    setNumberText(nextNumberText(text));
+  }
+
+  function onXLockChange(checked: boolean) {
+    setXLocked(checked);
+    setLockAnchor(null);
+  }
+
+  /**
+   * 現在ページのX固定の基準点。そのページで決めた基準点があればそれを、なければ
+   * そのページの最後の配置を使う。どちらもなければ次の配置が基準点になる。
+   * ページ間の引き継ぎはPhase 3で扱うため、別ページの基準点は使わない。
+   */
+  function currentLockSource(): PdfPoint | null {
+    if (!xLocked) return null;
+    if (lockAnchor?.pageIndex === pageIndex) return lockAnchor.point;
+    const last = placements.findLast((p) => p.pageIndex === pageIndex);
+    return last ? { x: last.x, y: last.y } : null;
+  }
+  const lockSource = currentLockSource();
+
+  async function onExport() {
+    if (!doc) return;
+    setError(null);
+    try {
+      const bytes = await exportPdf(doc.exportBytes, placements);
+      const name = outputFileName(doc.fileName);
+      const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      const file = new File([blob], name, { type: 'application/pdf' });
+      setShareFile(navigator.canShare?.({ files: [file] }) ? file : null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function onShare() {
+    if (!shareFile) return;
+    try {
+      await navigator.share({ files: [shareFile] });
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === 'AbortError')) setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  const pageCount = doc?.pdfjs.numPages ?? 0;
+  const surfaceSize = viewport ? { width: viewport.width, height: viewport.height } : null;
+
+  return (
+    <main className="app">
+      <header className="toolbar">
+        <label className="file">
+          <span>PDFを選択</span>
+          <input type="file" accept="application/pdf" aria-label="PDFを選択" onChange={(e) => onFileChange(e.target.files?.[0])} />
+        </label>
+        {doc && (
+          <>
+            <button type="button" disabled={pageIndex === 0} onClick={() => setPageIndex((i) => Math.max(0, i - 1))}>
+              前のページ
+            </button>
+            <span>{`${pageIndex + 1} / ${pageCount} ページ`}</span>
+            <button type="button" disabled={pageIndex >= pageCount - 1} onClick={() => setPageIndex((i) => Math.min(pageCount - 1, i + 1))}>
+              次のページ
+            </button>
+            <select aria-label="拡大率" value={scale} onChange={(e) => setScale(Number(e.target.value))}>
+              {SCALES.map((s) => (
+                <option key={s} value={s}>{`${s * 100}%`}</option>
+              ))}
+            </select>
+            <label>
+              番号 <input aria-label="番号" value={numberText} size={4} onChange={(e) => setNumberText(e.target.value)} />
+            </label>
+            <label>
+              <input type="checkbox" checked={xLocked} onChange={(e) => onXLockChange(e.target.checked)} /> X座標を固定
+            </label>
+            <button type="button" onClick={onExport}>PDFを出力</button>
+            {shareFile && <button type="button" onClick={onShare}>共有</button>}
+          </>
+        )}
+      </header>
+      {error && <p role="alert" className="error">{error}</p>}
+      {doc && (
+        <div className="viewer">
+          <div
+            ref={surfaceRef}
+            className="page-surface"
+            data-testid="page-surface"
+            data-rendered={viewport ? 'true' : 'false'}
+            data-scale={viewport ? String(scale) : undefined}
+            onClick={onSurfaceClick}
+          >
+            <div ref={canvasHostRef} />
+            {viewport && surfaceSize &&
+              placements
+                .filter((p) => p.pageIndex === pageIndex)
+                .map((p) => {
+                  const pos = pdfToElement(p, surfaceSize, viewport);
+                  return (
+                    <div
+                      key={p.id}
+                      className="placement"
+                      data-testid="placement"
+                      data-pdf-x={p.x}
+                      data-pdf-y={p.y}
+                      style={{ left: pos.left, top: pos.top }}
+                    >
+                      <span style={{ fontSize: p.fontSize * scale }}>{p.text}</span>
+                    </div>
+                  );
+                })}
+            {xLocked && lockSource && viewport && surfaceSize && (
+              <div className="guide" style={{ left: pdfToElement(lockSource, surfaceSize, viewport).left }} />
+            )}
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
