@@ -244,3 +244,10 @@ test('最新の組み込みAPIがない少し古いSafari相当でも、ペー�
   await openMixed(page);
   await expect.poll(() => canvasDarkPixels(page)).toBeGreaterThan(0);
 });
+
+test('CCITT圧縮の画像だけでできたスキャン譜でも、ページ本体が描画される', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('PDFを選択').setInputFiles(new URL('./fixtures/scan-ccitt.pdf', import.meta.url).pathname);
+  await expect(page.getByTestId('page-surface')).toHaveAttribute('data-rendered', 'true');
+  await expect.poll(() => canvasDarkPixels(page)).toBeGreaterThan(0);
+});

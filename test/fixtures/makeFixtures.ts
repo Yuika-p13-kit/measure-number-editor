@@ -1,4 +1,6 @@
-import { PDFDocument, PDFHexString, PDFName, degrees, rgb } from 'pdf-lib';
+import {
+  PDFDocument, PDFHexString, PDFName, concatTransformationMatrix, degrees, drawObject, popGraphicsState, pushGraphicsState, rgb,
+} from 'pdf-lib';
 
 export type FixturePageSpec = {
   mediaBox: [number, number, number, number];
@@ -105,4 +107,31 @@ export async function makeOwnerPasswordOnlyPdf(): Promise<Uint8Array> {
   ctx.trailerInfo.Encrypt = ctx.register(encrypt);
   ctx.trailerInfo.ID = ctx.obj([PDFHexString.of(toHex(id)), PDFHexString.of(toHex(id))]);
   return doc.save({ useObjectStreams: false });
+}
+
+/**
+ * 64×64・1bitで中央に黒い正方形がある CCITT G4 圧縮の画像データ。
+ * スキャン譜（IMSLP等）に多い形式。libtiff の `tiffcp -c g4` で作った帯（strip）のバイト列。
+ */
+const CCITT_G4_SQUARE = Uint8Array.from(
+  'ffff350357ffffffffffffffffffffffe3fffe002002'.match(/../g)!.map((h) => parseInt(h, 16)),
+);
+
+/** CCITTFaxDecode の画像1枚だけでできた、スキャン譜を模したPDF（200×200pt、1ページ）。 */
+export async function makeCcittScanPdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([200, 200]);
+  const image = doc.context.stream(CCITT_G4_SQUARE, {
+    Type: 'XObject',
+    Subtype: 'Image',
+    Width: 64,
+    Height: 64,
+    BitsPerComponent: 1,
+    ColorSpace: 'DeviceGray',
+    Filter: 'CCITTFaxDecode',
+    DecodeParms: { K: -1, Columns: 64, Rows: 64, BlackIs1: false },
+  });
+  const name = page.node.newXObject('Scan', doc.context.register(image));
+  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(160, 0, 0, 160, 20, 20), drawObject(name), popGraphicsState());
+  return doc.save();
 }
