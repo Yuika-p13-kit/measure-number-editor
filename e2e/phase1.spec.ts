@@ -67,6 +67,7 @@ test('100%でクリックした位置に番号が出て、出力PDFの同位置�
 test('拡大率を250%に変えても、表示済みの番号は同じPDF位置に追従し、新しいクリックも正しく変換される', async ({ page }) => {
   await openMixed(page);
   await page.getByTestId('page-surface').click({ position: { x: 80, y: 120 } });
+  await page.getByLabel('この段の小節数').fill('1');
   await page.getByLabel('拡大率').selectOption('2.5');
   await expect(page.getByTestId('page-surface')).toHaveAttribute('data-scale', '2.5');
   const [moved] = await placementOffsets(page);
@@ -102,6 +103,7 @@ test('X固定で3回クリックすると出力のx座標差が0.1pt以内', asy
   await openMixed(page);
   const surface = page.getByTestId('page-surface');
   await surface.click({ position: { x: 60, y: 100 } });
+  await page.getByLabel('この段の小節数').fill('1');
   await page.getByLabel('X座標を固定').check();
   await surface.click({ position: { x: 73, y: 250 } });
   await surface.click({ position: { x: 52, y: 400 } });
@@ -131,29 +133,6 @@ test('PDFでないファイルを選ぶと「PDFを読み込めませんでし�
   await page.goto('/');
   await page.getByLabel('PDFを選択').setInputFiles(NOT_PDF);
   await expect(page.getByRole('alert')).toHaveText('PDFを読み込めませんでした');
-});
-
-test('書き出せない文字（♪）は配置しようとした時点でエラーになり、置かれない', async ({ page }) => {
-  await openMixed(page);
-  await page.getByLabel('番号').fill('♪');
-  await page.getByTestId('page-surface').click({ position: { x: 100, y: 100 } });
-  await expect(page.getByRole('alert')).toHaveText('「♪」は TimesRoman で出力できない文字を含みます');
-  await expect(page.getByTestId('placement')).toHaveCount(0);
-  // 直したら置けて、エラーも消える
-  await page.getByLabel('番号').fill('5');
-  await page.getByTestId('page-surface').click({ position: { x: 100, y: 100 } });
-  await expect(page.getByTestId('placement')).toHaveCount(1);
-  await expect(page.getByRole('alert')).toHaveCount(0);
-});
-
-test('全角数字は半角にして置かれ、そのまま出力できる', async ({ page }) => {
-  await openMixed(page);
-  await page.getByLabel('番号').fill('１２');
-  await page.getByTestId('page-surface').click({ position: { x: 100, y: 100 } });
-  await expect(page.getByTestId('placement')).toHaveText('12');
-  await expect(page.getByLabel('番号')).toHaveValue('13');
-  const items = await exportAndReadText(page, 1);
-  expect(items.map((i) => i.str)).toEqual(['12']);
 });
 
 test('操作中、localhost以外へのリクエストが1件もない', async ({ page }) => {
@@ -189,7 +168,6 @@ test.describe('タッチ操作', () => {
     await surface.dispatchEvent('pointermove', { ...init, clientY: box.y + 150 });
     await surface.dispatchEvent('pointercancel', init);
     await expect(page.getByTestId('placement')).toHaveCount(0);
-    await expect(page.getByLabel('番号')).toHaveValue('1');
   });
 });
 
@@ -348,6 +326,9 @@ test('画面の番号のベースラインが、出力位置（基準点）と0.
   const surface = page.getByTestId('page-surface');
   await expect(surface).toHaveAttribute('data-scale', '2.5');
   await surface.click({ position: { x: 300, y: 300 } });
+  // 選択中の枠線を数字と取り違えないよう、選択を外してから測る
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('edit-panel')).toHaveCount(0);
   await page.locator('[data-testid=page-surface] canvas').evaluate((c) => ((c as HTMLElement).style.visibility = 'hidden'));
   const anchor = (await page.getByTestId('placement').boundingBox())!;
   const bottom = await inkBottom(page, '[data-testid=placement] span');
