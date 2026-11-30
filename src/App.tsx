@@ -4,12 +4,13 @@ import { applyXLock, clientToPdf, pdfToElement } from './pdf/coordinateTransform
 import { exportPdf } from './pdf/exportPdf.ts';
 import { toUserMessage } from './errors.ts';
 import { computeNumbers } from './numbering/computeNumbers.ts';
-import { editorReducer, INITIAL_EDITOR_STATE } from './numbering/editorReducer.ts';
+import { editorReducer, INITIAL_EDITOR_STATE, type EditorAction } from './numbering/editorReducer.ts';
 import { MissingBarCountError, toPlacements } from './numbering/toPlacements.ts';
 import { createLatestOnly } from './pdf/latestOnly.ts';
 import { loadPdfFile, type LoadedPdf } from './pdf/pdfDocument.ts';
 import { renderPage } from './pdf/renderPage.ts';
 import { DEFAULT_TEXT_STYLE, type PdfPoint } from './pdf/types.ts';
+import { CountInput } from './ui/CountInput.tsx';
 import { baselineOffsetEm, measureFontMetricsEm, PLACEMENT_FONT_FAMILY } from './ui/baseline.ts';
 import './App.css';
 
@@ -19,11 +20,6 @@ let placementSeq = 0;
 /** iPadのLAN接続（非secure context）では crypto.randomUUID が無いため連番で採番する。 */
 const nextPlacementId = () => `n${++placementSeq}`;
 
-/** 入力欄の文字列を数値にする。空なら null、数でなければ NaN（reducer が受け付けない）。 */
-function parseCount(text: string): number | null {
-  const t = text.normalize('NFKC').trim();
-  return t === '' ? null : Number(t);
-}
 
 function outputFileName(name: string): string {
   return `${name.replace(/\.pdf$/i, '')}-numbered.pdf`;
@@ -132,6 +128,12 @@ export default function App() {
       mark: { id: nextPlacementId(), pageIndex, x: point.x, y: point.y, ...DEFAULT_TEXT_STYLE },
       geometry: doc.pageGeometry,
     });
+  }
+
+  /** 段の編集。編集を始めたらエラー表示を消す（例：出力を止めた理由の小節数を入れた）。 */
+  function edit(action: EditorAction) {
+    setError(null);
+    dispatch(action);
   }
 
   function onMarkClick(e: MouseEvent<HTMLButtonElement>, id: string) {
@@ -251,15 +253,12 @@ export default function App() {
             </span>
             <label>
               この段の小節数{' '}
-              <input
-                aria-label="この段の小節数"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                size={4}
+              <CountInput
+                key={selected?.id ?? 'none'}
+                label="この段の小節数"
                 disabled={!selected}
-                value={selected?.barCount ?? ''}
-                onChange={(e) => selected && dispatch({ type: 'setBarCount', id: selected.id, barCount: parseCount(e.target.value) })}
+                value={selected?.barCount ?? null}
+                onChange={(barCount) => selected && edit({ type: 'setBarCount', id: selected.id, barCount })}
               />
             </label>
             <label>
@@ -278,28 +277,23 @@ export default function App() {
               type="checkbox"
               checked={selected.startNumber !== null}
               onChange={(e) =>
-                dispatch({ type: 'setStartNumber', id: selected.id, startNumber: e.target.checked ? selectedNumber ?? 1 : null })
+                edit({ type: 'setStartNumber', id: selected.id, startNumber: e.target.checked ? selectedNumber ?? 1 : null })
               }
             />{' '}
             番号を指定する
           </label>
-          <input
-            aria-label="開始番号"
-            type="number"
-            inputMode="numeric"
-            min={0}
-            size={4}
+          {/* 空欄は「打ち直し中」とみなし、番号の指定は外さない */}
+          <CountInput
+            key={`${selected.id}:${selected.startNumber === null}`}
+            label="開始番号"
             disabled={selected.startNumber === null}
-            value={selected.startNumber ?? ''}
-            onChange={(e) => {
-              const n = parseCount(e.target.value);
-              if (n !== null) dispatch({ type: 'setStartNumber', id: selected.id, startNumber: n });
-            }}
+            value={selected.startNumber}
+            onChange={(startNumber) => startNumber !== null && edit({ type: 'setStartNumber', id: selected.id, startNumber })}
           />
-          <button type="button" onClick={() => dispatch({ type: 'delete', id: selected.id })}>
+          <button type="button" onClick={() => edit({ type: 'delete', id: selected.id })}>
             削除
           </button>
-          <button type="button" aria-label="選択を解除" onClick={() => dispatch({ type: 'deselect' })}>
+          <button type="button" aria-label="選択を解除" onClick={() => edit({ type: 'deselect' })}>
             ×
           </button>
         </div>

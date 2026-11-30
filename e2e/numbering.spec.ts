@@ -130,6 +130,36 @@ test('小節数が空の段があると出力が止まり、日本語で理由�
   await expect(page.getByTestId('edit-panel')).toContainText('1ページ目の段（番号 5）');
   await expect(bars()(page)).toHaveValue('');
   expect(downloaded).toBe(false);
+  // 足りない小節数を入れたら、エラー表示は消える
+  await setBars(page, 4);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('開始番号の欄は空にしてから打ち直せる', async ({ page }) => {
+  await open(page);
+  await fill(page, SCORE);
+  await goTo(page, 3);
+  await mark(page, '17').click();
+  await page.getByLabel('番号を指定する').check();
+  const start = page.getByLabel('開始番号');
+  await expect(start).toHaveValue('17');
+  await start.fill('');
+  await start.pressSequentially('5');
+  await expect(start).toHaveValue('5');
+  expect(await shown(page)).toEqual(['5']);
+});
+
+test('小節数の欄は矢印キーやホイールで勝手に変わらない', async ({ page }) => {
+  await open(page);
+  await tap(page, 60, 100);
+  await setBars(page, 4);
+  const field = bars()(page);
+  await field.focus();
+  await page.keyboard.press('ArrowUp');
+  await field.hover();
+  await page.mouse.wheel(0, 300);
+  await expect(field).toHaveValue('4');
+  await expect(page.getByTestId('next-number')).toHaveText('5');
 });
 
 test('最後に置いた段の小節数は、直前に入力した値で埋まる', async ({ page }) => {
