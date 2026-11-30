@@ -308,3 +308,48 @@ test('エラー表示は次の操作で消える', async ({ page }) => {
   await page.getByLabel('拡大率').selectOption('1.5');
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+/** 要素の周りを撮り、最も下にある暗い画素の行（要素の上端からのCSS px）を返す。 */
+async function inkBottom(page: Page, selector: string) {
+  const el = page.locator(selector).first();
+  const box = (await el.boundingBox())!;
+  // スクショの画素と CSS px の対応がずれないよう、切り抜く範囲は整数の CSS px にそろえる
+  const x = Math.floor(box.x) - 4;
+  const y = Math.floor(box.y) - 4;
+  const clip = { x, y, width: Math.ceil(box.x + box.width) + 4 - x, height: Math.ceil(box.y + box.height) + 4 - y };
+  const png = (await page.screenshot({ clip })).toString('base64');
+  const lastDarkRow = await page.evaluate(async (data) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${data}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width;
+    c.height = img.height;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let last = -1;
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        const i = (y * c.width + x) * 4;
+        if (d[i] < 128) last = y;
+      }
+    }
+    return { last, height: c.height };
+  }, png);
+  // スクショの1画素はCSS pxの (画素の高さ / clip.height) 分の1
+  const pxPerCss = lastDarkRow.height / clip.height;
+  return clip.y + (lastDarkRow.last + 1) / pxPerCss;
+}
+
+test('画面の番号のベースラインが、出力位置（基準点）と0.5px以内で一致する', async ({ page }) => {
+  await openMixed(page);
+  await page.getByLabel('拡大率').selectOption('2.5');
+  const surface = page.getByTestId('page-surface');
+  await expect(surface).toHaveAttribute('data-scale', '2.5');
+  await surface.click({ position: { x: 300, y: 300 } });
+  await page.locator('[data-testid=page-surface] canvas').evaluate((c) => ((c as HTMLElement).style.visibility = 'hidden'));
+  const anchor = (await page.getByTestId('placement').boundingBox())!;
+  const bottom = await inkBottom(page, '[data-testid=placement] span');
+  expect(Math.abs(bottom - anchor.y)).toBeLessThanOrEqual(0.5);
+});

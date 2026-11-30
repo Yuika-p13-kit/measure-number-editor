@@ -8,6 +8,7 @@ import { loadPdfFile, type LoadedPdf } from './pdf/pdfDocument.ts';
 import { renderPage } from './pdf/renderPage.ts';
 import { canEncodeText, normalizeNumberText } from './pdf/textSupport.ts';
 import { DEFAULT_TEXT_STYLE, type NumberPlacement, type PdfPoint } from './pdf/types.ts';
+import { baselineOffsetEm, measureFontMetricsEm, PLACEMENT_FONT_FAMILY } from './ui/baseline.ts';
 import './App.css';
 
 const SCALES = [0.5, 1, 1.5, 2.5];
@@ -24,7 +25,27 @@ function outputFileName(name: string): string {
   return `${name.replace(/\.pdf$/i, '')}-numbered.pdf`;
 }
 
+/** 計測できないときの近似値（Times New Roman の ascent 0.891・descent 0.216 から計算）。 */
+const FALLBACK_BASELINE_OFFSET_EM = baselineOffsetEm(0.891, 0.216);
+
+/** 画面の番号の行ボックス下端を、ベースラインまで下げる量（em）。フォントの読み込み後に実測する。 */
+function useBaselineOffsetEm(): number {
+  const [offset, setOffset] = useState(FALLBACK_BASELINE_OFFSET_EM);
+  useEffect(() => {
+    let alive = true;
+    void document.fonts.ready.then(() => {
+      const m = measureFontMetricsEm(PLACEMENT_FONT_FAMILY);
+      if (alive && m) setOffset(baselineOffsetEm(m.ascentEm, m.descentEm));
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return offset;
+}
+
 export default function App() {
+  const baselineOffset = useBaselineOffsetEm();
   const [doc, setDoc] = useState<LoadedPdf | null>(null);
   const [pageIndex, setPageIndex] = useState(0);
   const [scale, setScale] = useState(1);
@@ -236,7 +257,15 @@ export default function App() {
                       data-pdf-y={p.y}
                       style={{ left: pos.left, top: pos.top }}
                     >
-                      <span style={{ fontSize: p.fontSize * scale }}>{p.text}</span>
+                      <span
+                        style={{
+                          fontSize: p.fontSize * scale,
+                          fontFamily: PLACEMENT_FONT_FAMILY,
+                          transform: `translateY(${baselineOffset}em)`,
+                        }}
+                      >
+                        {p.text}
+                      </span>
                     </div>
                   );
                 })}
