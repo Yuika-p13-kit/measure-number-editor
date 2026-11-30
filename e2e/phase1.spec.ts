@@ -269,3 +269,23 @@ test('大きいページを250%で開くと、canvasの画素数が上限内に�
   expect(size.w * size.h).toBeLessThanOrEqual(16_000_000);
   await expect.poll(() => canvasDarkPixels(page)).toBeGreaterThan(0);
 });
+
+test('大きいPDFを選んですぐ別のPDFを選ぶと、後から選んだPDFが表示される', async ({ page }) => {
+  const big = Buffer.from(await makeFixturePdf(Array.from({ length: 300 }, () => ({ mediaBox: [0, 0, 595, 842] as [number, number, number, number] }))));
+  await page.goto('/');
+  const input = page.getByLabel('PDFを選択');
+  await input.setInputFiles({ name: 'big.pdf', mimeType: 'application/pdf', buffer: big });
+  await input.setInputFiles(MIXED);
+  await expect(page.getByText('1 / 4 ページ')).toBeVisible();
+  await page.waitForTimeout(2000);
+  await expect(page.getByText('1 / 4 ページ')).toBeVisible();
+  await expect(page.getByText('1 / 300 ページ')).toHaveCount(0);
+});
+
+test('同じPDFを選び直すと読み込み直され、配置が消える', async ({ page }) => {
+  await openMixed(page);
+  await page.getByTestId('page-surface').click({ position: { x: 100, y: 100 } });
+  await expect(page.getByTestId('placement')).toHaveCount(1);
+  await page.getByLabel('PDFを選択').setInputFiles(MIXED);
+  await expect(page.getByTestId('placement')).toHaveCount(0);
+});

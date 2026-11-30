@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from 'react';
 import type { PageViewport } from 'pdfjs-dist';
 import { applyXLock, clientToPdf, pdfToElement } from './pdf/coordinateTransform.ts';
 import { exportPdf, UnsupportedTextError } from './pdf/exportPdf.ts';
+import { createLatestOnly } from './pdf/latestOnly.ts';
 import { loadPdfFile, type LoadedPdf } from './pdf/pdfDocument.ts';
 import { renderPage } from './pdf/renderPage.ts';
 import { canEncodeText, normalizeNumberText } from './pdf/textSupport.ts';
@@ -35,6 +36,10 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [shareFile, setShareFile] = useState<File | null>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
+  /** 表示中のdocument。差し替え時に前のものを確実に解放するため、stateとは別に持つ。 */
+  const docRef = useRef<LoadedPdf | null>(null);
+  /** 素早く続けて選んだとき、最後に選んだファイルの読み込みだけを採用する。 */
+  const [runLoad] = useState(() => createLatestOnly<LoadedPdf>((stale) => void stale.destroy()));
   const canvasHostRef = useRef<HTMLDivElement>(null);
 
   // 現在ページだけを描画する。ページ・拡大率が変わるたびに前の描画を中止し、canvasを作り直す。
@@ -68,13 +73,19 @@ export default function App() {
     };
   }, [doc, pageIndex, scale]);
 
-  async function onFileChange(file: File | undefined) {
+  async function onFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    // 同じファイルを選び直しても change が来るよう、選択を空に戻す
+    e.target.value = '';
     if (!file) return;
     setError(null);
     setShareFile(null);
     try {
-      const loaded = await loadPdfFile(file);
-      void doc?.destroy();
+      const result = await runLoad(loadPdfFile(file));
+      if (!result.latest) return;
+      const loaded = result.value;
+      void docRef.current?.destroy();
+      docRef.current = loaded;
       setDoc(loaded);
       setPageIndex(0);
       setPlacements([]);
@@ -161,7 +172,7 @@ export default function App() {
       <header className="toolbar">
         <label className="file">
           <span>PDFを選択</span>
-          <input type="file" accept="application/pdf" aria-label="PDFを選択" onChange={(e) => onFileChange(e.target.files?.[0])} />
+          <input type="file" accept="application/pdf" aria-label="PDFを選択" onChange={onFileChange} />
         </label>
         {doc && (
           <>
