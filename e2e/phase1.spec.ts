@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { loadWithPdfjs } from '../test/pdfjsNode.ts';
 import { clientToPdf } from '../src/pdf/coordinateTransform.ts';
+import { makeFixturePdf } from '../test/fixtures/makeFixtures.ts';
 
 const MIXED = new URL('./fixtures/mixed.pdf', import.meta.url).pathname;
 const NOT_PDF = new URL('./fixtures/not-a-pdf.pdf', import.meta.url).pathname;
@@ -249,5 +250,22 @@ test('CCITT圧縮の画像だけでできたスキャン譜でも、ページ本
   await page.goto('/');
   await page.getByLabel('PDFを選択').setInputFiles(new URL('./fixtures/scan-ccitt.pdf', import.meta.url).pathname);
   await expect(page.getByTestId('page-surface')).toHaveAttribute('data-rendered', 'true');
+  await expect.poll(() => canvasDarkPixels(page)).toBeGreaterThan(0);
+});
+
+test('大きいページを250%で開くと、canvasの画素数が上限内に収まり、白紙にならない', async ({ page }) => {
+  const buffer = Buffer.from(await makeFixturePdf([{ mediaBox: [0, 0, 2384, 3370] }]));
+  await page.goto('/');
+  await page.getByLabel('PDFを選択').setInputFiles({ name: 'a0.pdf', mimeType: 'application/pdf', buffer });
+  await expect(page.getByTestId('page-surface')).toHaveAttribute('data-rendered', 'true');
+  await page.getByLabel('拡大率').selectOption('2.5');
+  const surface = page.getByTestId('page-surface');
+  await expect(surface).toHaveAttribute('data-scale', '2.5');
+  await expect(surface).toHaveAttribute('data-render-ratio', /^0\.\d+$/);
+  const size = await page.evaluate(() => {
+    const c = document.querySelector('[data-testid=page-surface] canvas') as HTMLCanvasElement;
+    return { w: c.width, h: c.height };
+  });
+  expect(size.w * size.h).toBeLessThanOrEqual(16_000_000);
   await expect.poll(() => canvasDarkPixels(page)).toBeGreaterThan(0);
 });

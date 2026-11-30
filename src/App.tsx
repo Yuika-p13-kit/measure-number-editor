@@ -27,6 +27,7 @@ export default function App() {
   const [pageIndex, setPageIndex] = useState(0);
   const [scale, setScale] = useState(1);
   const [viewport, setViewport] = useState<PageViewport | null>(null);
+  const [renderedRatio, setRenderedRatio] = useState<number | null>(null);
   const [placements, setPlacements] = useState<NumberPlacement[]>([]);
   const [numberText, setNumberText] = useState('1');
   const [xLocked, setXLocked] = useState(false);
@@ -53,6 +54,7 @@ export default function App() {
           return;
         }
         setViewport(rendered.viewport);
+        setRenderedRatio(rendered.ratio);
         return rendered.done;
       })
       .catch((e: unknown) => {
@@ -195,6 +197,7 @@ export default function App() {
             data-testid="page-surface"
             data-rendered={viewport ? 'true' : 'false'}
             data-scale={viewport ? String(scale) : undefined}
+            data-render-ratio={viewport && renderedRatio !== null ? String(renderedRatio) : undefined}
             onClick={onSurfaceClick}
           >
             <div ref={canvasHostRef} />
