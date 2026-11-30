@@ -20,7 +20,7 @@ body { margin: 0; background: #e9e9ec; }
 .placement { position: absolute; width: 0; height: 0; pointer-events: none; }
 .placement span {
   position: absolute; left: 0; bottom: 0; line-height: 1;
-  font-family: 'Times New Roman', Times, serif; color: #000; white-space: nowrap;
-  transform: translateY(0.22em); /* 行ボックス下端からベースラインまでのおおよその差 */
+  color: #000; white-space: nowrap;
+  /* font-family とベースラインへのずらし量は App.tsx で実測値から付ける */
 }
 .guide { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed #1e6fd9; pointer-events: none; }

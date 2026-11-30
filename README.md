@@ -5,7 +5,7 @@ PDFの読み込み・編集・出力はブラウザ内で完結し、楽譜デ�
 
 ## 開発状況
 
-Phase 1（PDF.jsによる表示、pdf-libによる文字書き込み、座標変換の技術検証）の自動テストまで完了しています。iPad Safari・forScoreでの実機確認が残っています。結果は [`docs/phase-1-verification.md`](docs/phase-1-verification.md) にまとめています。
+Phase 1（PDF.jsによる表示、pdf-libによる文字書き込み、座標変換の技術検証）は完了しました。結果は [`docs/phase-1-verification.md`](docs/phase-1-verification.md) にまとめています。現在は Phase 2（基本機能）を進めています。
 
 ## 開発コマンド
 

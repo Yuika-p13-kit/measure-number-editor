@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from 'vitest';
+import { PDFDocument } from 'pdf-lib';
 import '../../test/pdfjsNode.ts'; // Node用のworker設定
-import { makeCcittScanPdf, makeFixturePdf, makeOwnerPasswordOnlyPdf, makePasswordProtectedPdf, MIXED_PAGES } from '../../test/fixtures/makeFixtures.ts';
+import { makeCcittScanPdf, makeFixturePdf, makeOwnerPasswordOnlyPdf, makePasswordProtectedPdf, makeTruncatedPdf, MIXED_PAGES } from '../../test/fixtures/makeFixtures.ts';
 import { exportPdf } from './exportPdf.ts';
 import { EncryptedPdfError, loadPdfBytes, PdfLoadError } from './pdfDocument.ts';
 
@@ -51,5 +52,18 @@ test('CCITT圧縮の画像（スキャン譜）をデコードできる', async 
   );
   expect(image).not.toBeNull();
   expect(image).toMatchObject({ width: 64, height: 64 });
+  await loaded.destroy();
+});
+
+test('途中で切れたPDF（半分で切れたもの）は PdfLoadError で断る', async () => {
+  await expect(loadPdfBytes(makeTruncatedPdf(source, 'half'), 'cut.pdf')).rejects.toBeInstanceOf(PdfLoadError);
+});
+
+test('相互参照の直前で切れたPDFは、PDF.js・pdf-libが復元して開く。開けたページはそのまま出力できる', async () => {
+  // ADR 0002 の区分D（開けるが保証しない）。無理に断らず、出力が壊れないことだけを確かめる
+  const loaded = await loadPdfBytes(makeTruncatedPdf(source, 'before-xref'), 'cut.pdf');
+  expect(loaded.pdfjs.numPages).toBe(4);
+  const out = await PDFDocument.load(await exportPdf(loaded.exportBytes, []));
+  expect(out.getPageCount()).toBe(4);
   await loaded.destroy();
 });

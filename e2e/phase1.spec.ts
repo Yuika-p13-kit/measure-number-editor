@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { loadWithPdfjs } from '../test/pdfjsNode.ts';
 import { clientToPdf } from '../src/pdf/coordinateTransform.ts';
+import { makeFixturePdf } from '../test/fixtures/makeFixtures.ts';
 
 const MIXED = new URL('./fixtures/mixed.pdf', import.meta.url).pathname;
 const NOT_PDF = new URL('./fixtures/not-a-pdf.pdf', import.meta.url).pathname;
@@ -250,4 +251,105 @@ test('CCITT圧縮の画像だけでできたスキャン譜でも、ページ本
   await page.getByLabel('PDFを選択').setInputFiles(new URL('./fixtures/scan-ccitt.pdf', import.meta.url).pathname);
   await expect(page.getByTestId('page-surface')).toHaveAttribute('data-rendered', 'true');
   await expect.poll(() => canvasDarkPixels(page)).toBeGreaterThan(0);
+});
+
+test('大きいページを250%で開くと、canvasの画素数が上限内に収まり、白紙にならない', async ({ page }) => {
+  const buffer = Buffer.from(await makeFixturePdf([{ mediaBox: [0, 0, 2384, 3370] }]));
+  await page.goto('/');
+  await page.getByLabel('PDFを選択').setInputFiles({ name: 'a0.pdf', mimeType: 'application/pdf', buffer });
+  await expect(page.getByTestId('page-surface')).toHaveAttribute('data-rendered', 'true');
+  await page.getByLabel('拡大率').selectOption('2.5');
+  const surface = page.getByTestId('page-surface');
+  await expect(surface).toHaveAttribute('data-scale', '2.5');
+  await expect(surface).toHaveAttribute('data-render-ratio', /^0\.\d+$/);
+  const size = await page.evaluate(() => {
+    const c = document.querySelector('[data-testid=page-surface] canvas') as HTMLCanvasElement;
+    return { w: c.width, h: c.height };
+  });
+  expect(size.w * size.h).toBeLessThanOrEqual(16_000_000);
+  await expect.poll(() => canvasDarkPixels(page)).toBeGreaterThan(0);
+});
+
+test('大きいPDFを選んですぐ別のPDFを選ぶと、後から選んだPDFが表示される', async ({ page }) => {
+  const big = Buffer.from(await makeFixturePdf(Array.from({ length: 300 }, () => ({ mediaBox: [0, 0, 595, 842] as [number, number, number, number] }))));
+  await page.goto('/');
+  const input = page.getByLabel('PDFを選択');
+  await input.setInputFiles({ name: 'big.pdf', mimeType: 'application/pdf', buffer: big });
+  await input.setInputFiles(MIXED);
+  await expect(page.getByText('1 / 4 ページ')).toBeVisible();
+  await page.waitForTimeout(2000);
+  await expect(page.getByText('1 / 4 ページ')).toBeVisible();
+  await expect(page.getByText('1 / 300 ページ')).toHaveCount(0);
+});
+
+test('同じPDFを選び直すと読み込み直され、配置が消える', async ({ page }) => {
+  await openMixed(page);
+  await page.getByTestId('page-surface').click({ position: { x: 100, y: 100 } });
+  await expect(page.getByTestId('placement')).toHaveCount(1);
+  await page.getByLabel('PDFを選択').setInputFiles(MIXED);
+  await expect(page.getByTestId('placement')).toHaveCount(0);
+});
+
+test('途中で切れたPDFを選ぶと日本語で理由が表示される', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('PDFを選択').setInputFiles(new URL('./fixtures/truncated-half.pdf', import.meta.url).pathname);
+  await expect(page.getByRole('alert')).toHaveText('PDFを読み込めませんでした');
+  await expect(page.getByRole('alert')).not.toHaveText(/(?!PDF\b)\b[A-Za-z]{4,}/);
+});
+
+test('エラー表示は次の操作で消える', async ({ page }) => {
+  await openMixed(page);
+  await page.getByLabel('PDFを選択').setInputFiles(NOT_PDF);
+  await expect(page.getByRole('alert')).toHaveText('PDFを読み込めませんでした');
+  await page.getByRole('button', { name: '次のページ' }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.getByLabel('PDFを選択').setInputFiles(NOT_PDF);
+  await expect(page.getByRole('alert')).toHaveCount(1);
+  await page.getByLabel('拡大率').selectOption('1.5');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+/** 要素の周りを撮り、最も下にある暗い画素の行（要素の上端からのCSS px）を返す。 */
+async function inkBottom(page: Page, selector: string) {
+  const el = page.locator(selector).first();
+  const box = (await el.boundingBox())!;
+  // スクショの画素と CSS px の対応がずれないよう、切り抜く範囲は整数の CSS px にそろえる
+  const x = Math.floor(box.x) - 4;
+  const y = Math.floor(box.y) - 4;
+  const clip = { x, y, width: Math.ceil(box.x + box.width) + 4 - x, height: Math.ceil(box.y + box.height) + 4 - y };
+  const png = (await page.screenshot({ clip })).toString('base64');
+  const lastDarkRow = await page.evaluate(async (data) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${data}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width;
+    c.height = img.height;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let last = -1;
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        const i = (y * c.width + x) * 4;
+        if (d[i] < 128) last = y;
+      }
+    }
+    return { last, height: c.height };
+  }, png);
+  // スクショの1画素はCSS pxの (画素の高さ / clip.height) 分の1
+  const pxPerCss = lastDarkRow.height / clip.height;
+  return clip.y + (lastDarkRow.last + 1) / pxPerCss;
+}
+
+test('画面の番号のベースラインが、出力位置（基準点）と0.5px以内で一致する', async ({ page }) => {
+  await openMixed(page);
+  await page.getByLabel('拡大率').selectOption('2.5');
+  const surface = page.getByTestId('page-surface');
+  await expect(surface).toHaveAttribute('data-scale', '2.5');
+  await surface.click({ position: { x: 300, y: 300 } });
+  await page.locator('[data-testid=page-surface] canvas').evaluate((c) => ((c as HTMLElement).style.visibility = 'hidden'));
+  const anchor = (await page.getByTestId('placement').boundingBox())!;
+  const bottom = await inkBottom(page, '[data-testid=placement] span');
+  expect(Math.abs(bottom - anchor.y)).toBeLessThanOrEqual(0.5);
 });

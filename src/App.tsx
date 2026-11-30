@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from 'react';
 import type { PageViewport } from 'pdfjs-dist';
 import { applyXLock, clientToPdf, pdfToElement } from './pdf/coordinateTransform.ts';
 import { exportPdf, UnsupportedTextError } from './pdf/exportPdf.ts';
+import { toUserMessage } from './errors.ts';
+import { createLatestOnly } from './pdf/latestOnly.ts';
 import { loadPdfFile, type LoadedPdf } from './pdf/pdfDocument.ts';
 import { renderPage } from './pdf/renderPage.ts';
 import { canEncodeText, normalizeNumberText } from './pdf/textSupport.ts';
 import { DEFAULT_TEXT_STYLE, type NumberPlacement, type PdfPoint } from './pdf/types.ts';
+import { baselineOffsetEm, measureFontMetricsEm, PLACEMENT_FONT_FAMILY } from './ui/baseline.ts';
 import './App.css';
 
 const SCALES = [0.5, 1, 1.5, 2.5];
@@ -22,11 +25,32 @@ function outputFileName(name: string): string {
   return `${name.replace(/\.pdf$/i, '')}-numbered.pdf`;
 }
 
+/** 計測できないときの近似値（Times New Roman の ascent 0.891・descent 0.216 から計算）。 */
+const FALLBACK_BASELINE_OFFSET_EM = baselineOffsetEm(0.891, 0.216);
+
+/** 画面の番号の行ボックス下端を、ベースラインまで下げる量（em）。フォントの読み込み後に実測する。 */
+function useBaselineOffsetEm(): number {
+  const [offset, setOffset] = useState(FALLBACK_BASELINE_OFFSET_EM);
+  useEffect(() => {
+    let alive = true;
+    void document.fonts.ready.then(() => {
+      const m = measureFontMetricsEm(PLACEMENT_FONT_FAMILY);
+      if (alive && m) setOffset(baselineOffsetEm(m.ascentEm, m.descentEm));
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return offset;
+}
+
 export default function App() {
+  const baselineOffset = useBaselineOffsetEm();
   const [doc, setDoc] = useState<LoadedPdf | null>(null);
   const [pageIndex, setPageIndex] = useState(0);
   const [scale, setScale] = useState(1);
   const [viewport, setViewport] = useState<PageViewport | null>(null);
+  const [renderedRatio, setRenderedRatio] = useState<number | null>(null);
   const [placements, setPlacements] = useState<NumberPlacement[]>([]);
   const [numberText, setNumberText] = useState('1');
   const [xLocked, setXLocked] = useState(false);
@@ -34,6 +58,10 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [shareFile, setShareFile] = useState<File | null>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
+  /** 表示中のdocument。差し替え時に前のものを確実に解放するため、stateとは別に持つ。 */
+  const docRef = useRef<LoadedPdf | null>(null);
+  /** 素早く続けて選んだとき、最後に選んだファイルの読み込みだけを採用する。 */
+  const [runLoad] = useState(() => createLatestOnly<LoadedPdf>((stale) => void stale.destroy()));
   const canvasHostRef = useRef<HTMLDivElement>(null);
 
   // 現在ページだけを描画する。ページ・拡大率が変わるたびに前の描画を中止し、canvasを作り直す。
@@ -53,10 +81,11 @@ export default function App() {
           return;
         }
         setViewport(rendered.viewport);
+        setRenderedRatio(rendered.ratio);
         return rendered.done;
       })
       .catch((e: unknown) => {
-        if (!disposed) setError(e instanceof Error ? e.message : String(e));
+        if (!disposed) setError(toUserMessage('render', e));
       });
     return () => {
       disposed = true;
@@ -66,20 +95,26 @@ export default function App() {
     };
   }, [doc, pageIndex, scale]);
 
-  async function onFileChange(file: File | undefined) {
+  async function onFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    // 同じファイルを選び直しても change が来るよう、選択を空に戻す
+    e.target.value = '';
     if (!file) return;
     setError(null);
     setShareFile(null);
     try {
-      const loaded = await loadPdfFile(file);
-      void doc?.destroy();
+      const result = await runLoad(loadPdfFile(file));
+      if (!result.latest) return;
+      const loaded = result.value;
+      void docRef.current?.destroy();
+      docRef.current = loaded;
       setDoc(loaded);
       setPageIndex(0);
       setPlacements([]);
       setLockAnchor(null);
       setNumberText('1');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(toUserMessage('load', e));
     }
   }
 
@@ -138,20 +173,26 @@ export default function App() {
       const file = new File([blob], name, { type: 'application/pdf' });
       setShareFile(navigator.canShare?.({ files: [file] }) ? file : null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(toUserMessage('export', e));
     }
   }
 
   async function onShare() {
     if (!shareFile) return;
+    setError(null);
     try {
       await navigator.share({ files: [shareFile] });
     } catch (e) {
-      if (!(e instanceof DOMException && e.name === 'AbortError')) setError(e instanceof Error ? e.message : String(e));
+      if (!(e instanceof DOMException && e.name === 'AbortError')) setError(toUserMessage('share', e));
     }
   }
 
   const pageCount = doc?.pdfjs.numPages ?? 0;
+
+  function goToPage(index: number) {
+    setError(null);
+    setPageIndex(Math.min(Math.max(index, 0), Math.max(pageCount - 1, 0)));
+  }
   const surfaceSize = viewport ? { width: viewport.width, height: viewport.height } : null;
 
   return (
@@ -159,18 +200,21 @@ export default function App() {
       <header className="toolbar">
         <label className="file">
           <span>PDFを選択</span>
-          <input type="file" accept="application/pdf" aria-label="PDFを選択" onChange={(e) => onFileChange(e.target.files?.[0])} />
+          <input type="file" accept="application/pdf" aria-label="PDFを選択" onChange={onFileChange} />
         </label>
         {doc && (
           <>
-            <button type="button" disabled={pageIndex === 0} onClick={() => setPageIndex((i) => Math.max(0, i - 1))}>
+            <button type="button" disabled={pageIndex === 0} onClick={() => goToPage(pageIndex - 1)}>
               前のページ
             </button>
             <span>{`${pageIndex + 1} / ${pageCount} ページ`}</span>
-            <button type="button" disabled={pageIndex >= pageCount - 1} onClick={() => setPageIndex((i) => Math.min(pageCount - 1, i + 1))}>
+            <button type="button" disabled={pageIndex >= pageCount - 1} onClick={() => goToPage(pageIndex + 1)}>
               次のページ
             </button>
-            <select aria-label="拡大率" value={scale} onChange={(e) => setScale(Number(e.target.value))}>
+            <select aria-label="拡大率" value={scale} onChange={(e) => {
+                setError(null);
+                setScale(Number(e.target.value));
+              }}>
               {SCALES.map((s) => (
                 <option key={s} value={s}>{`${s * 100}%`}</option>
               ))}
@@ -195,6 +239,7 @@ export default function App() {
             data-testid="page-surface"
             data-rendered={viewport ? 'true' : 'false'}
             data-scale={viewport ? String(scale) : undefined}
+            data-render-ratio={viewport && renderedRatio !== null ? String(renderedRatio) : undefined}
             onClick={onSurfaceClick}
           >
             <div ref={canvasHostRef} />
@@ -212,7 +257,15 @@ export default function App() {
                       data-pdf-y={p.y}
                       style={{ left: pos.left, top: pos.top }}
                     >
-                      <span style={{ fontSize: p.fontSize * scale }}>{p.text}</span>
+                      <span
+                        style={{
+                          fontSize: p.fontSize * scale,
+                          fontFamily: PLACEMENT_FONT_FAMILY,
+                          transform: `translateY(${baselineOffset}em)`,
+                        }}
+                      >
+                        {p.text}
+                      </span>
                     </div>
                   );
                 })}
