@@ -1,6 +1,7 @@
 import { PDFDocument } from 'pdf-lib';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
 // workerもlegacy build（本体と同じ版）を使う。vite.config.ts の alias を参照。
+import type { PageGeometry } from '../numbering/types.ts';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
 /** PDFとして読み込めなかった（壊れている・PDFでない・パスワード付きなど）。 */
@@ -36,6 +37,8 @@ export type LoadedPdf = {
   /** pdf-libでの出力用に、PDF.jsへ渡す前に取った独立コピー。 */
   exportBytes: Uint8Array;
   fileName: string;
+  /** 各ページの拡大率1の表示変換。段を楽譜上の順番に並べるのに使う。 */
+  pageGeometry: PageGeometry[];
   /** PDF.js側の資源（worker上のdocument）を解放する。 */
   destroy: () => Promise<void>;
 };
@@ -70,6 +73,17 @@ export function configurePdfjsWorker(): void {
   GlobalWorkerOptions.workerSrc = workerUrl;
 }
 
+/** 全ページの表示変換を取る。描画はしないので、ページごとに資源をすぐ解放する。 */
+async function readPageGeometry(pdfjs: PDFDocumentProxy): Promise<PageGeometry[]> {
+  const result: PageGeometry[] = [];
+  for (let i = 1; i <= pdfjs.numPages; i++) {
+    const page = await pdfjs.getPage(i);
+    result.push({ transform: page.getViewport({ scale: 1 }).transform as PageGeometry['transform'] });
+    page.cleanup();
+  }
+  return result;
+}
+
 export async function loadPdfBytes(bytes: Uint8Array, fileName: string): Promise<LoadedPdf> {
   const exportBytes = bytes.slice();
   await assertWritable(exportBytes);
@@ -77,8 +91,9 @@ export async function loadPdfBytes(bytes: Uint8Array, fileName: string): Promise
   try {
     task = getDocument({ data: bytes.slice(), ...assetOptions });
     const pdfjs = await task.promise;
+    const pageGeometry = await readPageGeometry(pdfjs);
     const loadingTask = task;
-    return { pdfjs, exportBytes, fileName, destroy: () => loadingTask.destroy() };
+    return { pdfjs, exportBytes, fileName, pageGeometry, destroy: () => loadingTask.destroy() };
   } catch (error) {
     void task?.destroy();
     throw new PdfLoadError(error);

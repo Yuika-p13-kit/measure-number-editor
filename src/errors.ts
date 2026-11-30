@@ -1,3 +1,4 @@
+import { MissingBarCountError } from './numbering/toPlacements.ts';
 import { UnsupportedTextError } from './pdf/exportPdf.ts';
 import { PdfLoadError } from './pdf/pdfDocument.ts';
 
@@ -12,7 +13,7 @@ const FALLBACK: Record<Operation, string> = {
 
 /** 理由を日本語で示せるエラー。メッセージをそのまま画面に出す。 */
 function isExplained(error: unknown): error is Error {
-  return error instanceof PdfLoadError || error instanceof UnsupportedTextError;
+  return error instanceof PdfLoadError || error instanceof UnsupportedTextError || error instanceof MissingBarCountError;
 }
 
 /**

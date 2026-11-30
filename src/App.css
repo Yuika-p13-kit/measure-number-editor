@@ -24,3 +24,15 @@ body { margin: 0; background: #e9e9ec; }
   /* font-family とベースラインへのずらし量は App.tsx で実測値から付ける */
 }
 .guide { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed #1e6fd9; pointer-events: none; }
+
+.edit-panel {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 6px 12px; background: #eef4ff; border-bottom: 1px solid #b8cdf0;
+}
+.edit-panel button, .edit-panel input { font-size: 16px; min-height: 36px; }
+.placement .mark {
+  position: absolute; padding: 0; border: 0; border-radius: 4px; background: transparent;
+  pointer-events: auto; cursor: pointer;
+}
+.placement .mark[aria-pressed='true'] { outline: 2px solid #1e6fd9; background: rgb(30 111 217 / 0.08); }
+.placement[data-undetermined='true'] span { color: #c62828; font-weight: bold; }
