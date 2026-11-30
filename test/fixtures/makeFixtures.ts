@@ -135,3 +135,17 @@ export async function makeCcittScanPdf(): Promise<Uint8Array> {
   page.pushOperators(pushGraphicsState(), concatTransformationMatrix(160, 0, 0, 160, 20, 20), drawObject(name), popGraphicsState());
   return doc.save();
 }
+
+/**
+ * 途中で切れたPDFを作る（ダウンロードの中断などを想定）。
+ * - 'half'：先頭から半分のバイト数で切る。
+ * - 'before-xref'：末尾の相互参照（最後の `xref`、なければ `startxref`）の直前で切る。
+ */
+export function makeTruncatedPdf(source: Uint8Array, cut: 'half' | 'before-xref'): Uint8Array {
+  if (cut === 'half') return source.slice(0, Math.floor(source.length / 2));
+  const text = new TextDecoder('latin1').decode(source);
+  const xref = text.lastIndexOf('\nxref');
+  const at = xref >= 0 ? xref + 1 : text.lastIndexOf('startxref');
+  if (at <= 0) throw new Error('xref が見つかりません');
+  return source.slice(0, at);
+}

@@ -289,3 +289,22 @@ test('同じPDFを選び直すと読み込み直され、配置が消える', as
   await page.getByLabel('PDFを選択').setInputFiles(MIXED);
   await expect(page.getByTestId('placement')).toHaveCount(0);
 });
+
+test('途中で切れたPDFを選ぶと日本語で理由が表示される', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('PDFを選択').setInputFiles(new URL('./fixtures/truncated-half.pdf', import.meta.url).pathname);
+  await expect(page.getByRole('alert')).toHaveText('PDFを読み込めませんでした');
+  await expect(page.getByRole('alert')).not.toHaveText(/(?!PDF\b)\b[A-Za-z]{4,}/);
+});
+
+test('エラー表示は次の操作で消える', async ({ page }) => {
+  await openMixed(page);
+  await page.getByLabel('PDFを選択').setInputFiles(NOT_PDF);
+  await expect(page.getByRole('alert')).toHaveText('PDFを読み込めませんでした');
+  await page.getByRole('button', { name: '次のページ' }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.getByLabel('PDFを選択').setInputFiles(NOT_PDF);
+  await expect(page.getByRole('alert')).toHaveCount(1);
+  await page.getByLabel('拡大率').selectOption('1.5');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});

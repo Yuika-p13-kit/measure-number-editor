@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type MouseEvent } from '
 import type { PageViewport } from 'pdfjs-dist';
 import { applyXLock, clientToPdf, pdfToElement } from './pdf/coordinateTransform.ts';
 import { exportPdf, UnsupportedTextError } from './pdf/exportPdf.ts';
+import { toUserMessage } from './errors.ts';
 import { createLatestOnly } from './pdf/latestOnly.ts';
 import { loadPdfFile, type LoadedPdf } from './pdf/pdfDocument.ts';
 import { renderPage } from './pdf/renderPage.ts';
@@ -63,7 +64,7 @@ export default function App() {
         return rendered.done;
       })
       .catch((e: unknown) => {
-        if (!disposed) setError(e instanceof Error ? e.message : String(e));
+        if (!disposed) setError(toUserMessage('render', e));
       });
     return () => {
       disposed = true;
@@ -92,7 +93,7 @@ export default function App() {
       setLockAnchor(null);
       setNumberText('1');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(toUserMessage('load', e));
     }
   }
 
@@ -151,20 +152,26 @@ export default function App() {
       const file = new File([blob], name, { type: 'application/pdf' });
       setShareFile(navigator.canShare?.({ files: [file] }) ? file : null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(toUserMessage('export', e));
     }
   }
 
   async function onShare() {
     if (!shareFile) return;
+    setError(null);
     try {
       await navigator.share({ files: [shareFile] });
     } catch (e) {
-      if (!(e instanceof DOMException && e.name === 'AbortError')) setError(e instanceof Error ? e.message : String(e));
+      if (!(e instanceof DOMException && e.name === 'AbortError')) setError(toUserMessage('share', e));
     }
   }
 
   const pageCount = doc?.pdfjs.numPages ?? 0;
+
+  function goToPage(index: number) {
+    setError(null);
+    setPageIndex(Math.min(Math.max(index, 0), Math.max(pageCount - 1, 0)));
+  }
   const surfaceSize = viewport ? { width: viewport.width, height: viewport.height } : null;
 
   return (
@@ -176,14 +183,17 @@ export default function App() {
         </label>
         {doc && (
           <>
-            <button type="button" disabled={pageIndex === 0} onClick={() => setPageIndex((i) => Math.max(0, i - 1))}>
+            <button type="button" disabled={pageIndex === 0} onClick={() => goToPage(pageIndex - 1)}>
               前のページ
             </button>
             <span>{`${pageIndex + 1} / ${pageCount} ページ`}</span>
-            <button type="button" disabled={pageIndex >= pageCount - 1} onClick={() => setPageIndex((i) => Math.min(pageCount - 1, i + 1))}>
+            <button type="button" disabled={pageIndex >= pageCount - 1} onClick={() => goToPage(pageIndex + 1)}>
               次のページ
             </button>
-            <select aria-label="拡大率" value={scale} onChange={(e) => setScale(Number(e.target.value))}>
+            <select aria-label="拡大率" value={scale} onChange={(e) => {
+                setError(null);
+                setScale(Number(e.target.value));
+              }}>
               {SCALES.map((s) => (
                 <option key={s} value={s}>{`${s * 100}%`}</option>
               ))}
