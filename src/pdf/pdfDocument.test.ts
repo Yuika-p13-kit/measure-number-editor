@@ -67,3 +67,13 @@ test('相互参照の直前で切れたPDFは、PDF.js・pdf-libが復元して�
   expect(out.getPageCount()).toBe(4);
   await loaded.destroy();
 });
+
+test('pageGeometry は全ページ分あり、各 transform は getViewport({scale:1}).transform と一致する', async () => {
+  const loaded = await loadPdfBytes(source, 'score.pdf');
+  expect(loaded.pageGeometry).toHaveLength(4);
+  for (let i = 0; i < 4; i++) {
+    const vp = (await loaded.pdfjs.getPage(i + 1)).getViewport({ scale: 1 });
+    expect(loaded.pageGeometry[i].transform).toEqual(vp.transform);
+  }
+  await loaded.destroy();
+});

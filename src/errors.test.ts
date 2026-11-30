@@ -23,3 +23,10 @@ describe('toUserMessage', () => {
     expect(log).toHaveBeenCalledWith(original);
   });
 });
+
+test('MissingBarCountError は理由をそのまま出す', async () => {
+  const { MissingBarCountError } = await import('./numbering/toPlacements.ts');
+  const { DEFAULT_TEXT_STYLE } = await import('./pdf/types.ts');
+  const err = new MissingBarCountError({ id: 'x', pageIndex: 2, x: 0, y: 0, barCount: null, startNumber: null, ...DEFAULT_TEXT_STYLE });
+  expect(toUserMessage('export', err)).toBe('小節数が入っていない段があります（3ページ目）');
+});
